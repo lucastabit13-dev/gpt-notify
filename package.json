@@ -1,6 +1,6 @@
 {
   "name": "codex-gpt-notify",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Global iPhone and desktop notifications when Codex needs user input.",
   "type": "commonjs",
   "bin": {
