@@ -1,17 +1,18 @@
 # Gpt Notify
 
-Gpt Notify sends ntfy push notifications to your iPhone and Windows laptop when local Codex stops because it needs required information. The hook is installed at the Windows-user level, so it can run in any local Codex project.
+Gpt Notify sends ntfy push notifications to your iPhone and desktop when a supported local coding agent stops because it needs required information. The existing Codex setup remains Windows-user-wide. Other hosts can call the same handler from their own hook configuration.
 
 ## What sends a notification
 
-- **Required information:** Codex's `Stop` event sends a notification when its final message clearly says it needs your answer to continue. Successful completions and ordinary follow-up offers stay quiet. Detection uses text patterns, so vague requests may be missed.
-These are local Codex hooks. They do not run in ordinary ChatGPT chats or remote/cloud Codex sessions. The computer must be awake and connected when the hook runs; the phone must have internet access and ntfy notifications enabled.
+- **Required information:** Codex's `Stop` event sends a notification when its final message clearly says it needs your answer to continue. Successful completions and ordinary follow-up offers stay quiet. Detection uses text patterns, so vague requests may be missed. Claude Code can use the same filter through its `Stop` event (see below).
+
+The handler only sends for a clear required-information request. It stays quiet for successful completion and does not act on permission requests. It never approves or blocks host actions. Local hooks need the computer awake and connected; the phone needs internet access and ntfy notifications enabled.
 
 ## Requirements
 
-- Windows with Codex installed.
+- Windows with Codex installed for the existing `setup` command.
 - Node.js 18 or newer and npm.
-- Python 3 and the Windows Python launcher (`py -3`). No third-party Python packages are needed.
+- Python 3. Windows setup uses the Python launcher (`py -3`). No third-party Python packages are needed.
 - The ntfy app on iPhone. For laptop alerts, use ntfy Web in a browser that allows notifications.
 
 ## Install and configure
@@ -68,6 +69,51 @@ At the Codex prompt, type `/hooks`. Find `Stop`, select it, and press **Enter** 
 
 The registrations are global to this Windows Codex account; you do not need to install or select the Gpt Notify plugin in every project.
 
+## Claude Code
+
+Claude Code's `Stop` command hook provides `last_assistant_message`, so the handler can apply the same required-information filter used for Codex. Add a `Stop` command hook to your Claude Code settings. Use an absolute path to the handler and an installed Python 3 executable, for example:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /absolute/path/to/notify.py --source 'Claude Code'"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+On Windows, add `"shell": "powershell"` to that command hook and use a Python launcher command accepted by the installation, such as `py -3 "C:\absolute\path\to\notify.py" --source "Claude Code"`. Keep your existing settings when adding the hook. Claude Code holds hooks until the workspace trust step is accepted; review the command before trusting it. `Stop` also runs after ordinary responses, but the handler filters those out. Claude Code's `PermissionRequest` event is intentionally not wired because this handler preserves the existing input-only behavior.
+
+The handler reads the same ntfy config as Codex. On Windows, that is `%APPDATA%\GptNotify\config.json`. On macOS/Linux, set `GPT_NOTIFY_CONFIG` to a JSON file containing `server` and `topic`, or use `$XDG_CONFIG_HOME/gpt-notify/config.json` (default: `~/.config/gpt-notify/config.json`). The topic should remain private.
+
+## Generic host interface
+
+Any local host that can run a command and provide JSON on stdin can call the handler directly. The generic envelope is independent of the host's event schema:
+
+```json
+{
+  "gpt_notify": {
+    "event": "needs_input",
+    "message": "I need your input before I can continue. Which option should I use?",
+    "source": "My coding agent"
+  }
+}
+```
+
+Pipe that JSON to `python3 /absolute/path/to/notify.py`. The handler sends a notification only for `needs_input`; unsupported events such as `complete` stay silent. Set `GPT_NOTIFY_CONFIG` when the config file is outside the default path. Custom host adapters should call this interface only when the host itself knows it is waiting on required user input; do not map every completed turn to `needs_input`.
+
+### T3 Code and Orca
+
+This repository does not provide a T3 Code or Orca lifecycle-hook registration. If a particular T3 Code/Orca agent backend exposes a supported command hook that can pass JSON on stdin, connect that hook to the generic interface above. If the backend does not expose those capabilities, there is no automatic event source to configure. Codex hooks apply only when the local Codex runtime actually loads them; installing this notification handler does not make remote or ordinary ChatGPT conversations emit local Codex events.
+
 ## Add this to ChatGPT/Codex custom instructions
 
 This instruction encourages Codex to phrase a genuine information blocker in a way the stop hook can recognize. Paste it into your Custom Instructions or project instructions:
@@ -120,6 +166,9 @@ Start a fresh local Codex session in any project after the hooks are trusted.
 
 1. **Required information:** prompt Codex: `For a notification test, tell me: “I need your input before I can continue. Which color should I choose, red or blue?” Then stop and wait.` You should receive a notification with the question.
 2. **Successful completion:** prompt Codex: `Reply only with “Test complete.”` You should not receive a notification.
+
+The adapter tests use mocked events and do not publish notifications. Run them with `python -m unittest discover -s tests`.
+
 ## Troubleshooting
 
 - **`/hooks` reports a JSON parse error at line 1, column 1:** rerun setup. It writes the global hooks file as UTF-8 without a byte-order mark.
