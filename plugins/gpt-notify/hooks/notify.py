@@ -39,10 +39,15 @@ BLOCKING_STOP_PATTERNS = (
 
 
 def config_path() -> Path:
+    explicit = os.environ.get("GPT_NOTIFY_CONFIG")
+    if explicit:
+        return Path(explicit).expanduser()
     app_data = os.environ.get("APPDATA")
     if app_data:
         return Path(app_data) / "GptNotify" / "config.json"
-    return Path.home() / ".config" / "gpt-notify" / "config.json"
+    config_home = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(config_home) if config_home else Path.home() / ".config"
+    return base / "gpt-notify" / "config.json"
 
 
 def clean_text(value: object, limit: int = MAX_MESSAGE_LENGTH) -> str:
@@ -63,19 +68,32 @@ def stop_requests_required_input(value: object) -> bool:
     return any(pattern.search(message) for pattern in BLOCKING_STOP_PATTERNS)
 
 
-def build_notification(event: dict) -> tuple[str, str, str]:
-    event_name = event.get("hook_event_name")
-    if event_name == "Stop":
-        raw_message = event.get("last_assistant_message")
-        if not stop_requests_required_input(raw_message):
-            return "", "", ""
-        last_message = clean_text(raw_message)
-        return "Codex needs your input", last_message, "question"
+def build_notification(event: dict, stop_source: str = "Codex") -> tuple[str, str, str]:
+    common = event.get("gpt_notify")
+    if isinstance(common, dict):
+        message = clean_text(common.get("message"))
+        if common.get("event") == "needs_input" and message:
+            source = clean_text(common.get("source"), 80) or "Custom host"
+            return f"{source} needs your input", message, "question"
+        return "", "", ""
 
+    if event.get("hook_event_name") == "Stop":
+        raw_message = event.get("last_assistant_message")
+        if stop_requests_required_input(raw_message):
+            source = clean_text(stop_source, 80) or "Codex"
+            return f"{source} needs your input", clean_text(raw_message), "question"
     return "", "", ""
 
 
 def main() -> int:
+    # Read one JSON event from stdin. --source lets hosts with overlapping
+    # event names, such as Claude Code's Stop, label the notification clearly.
+    source = "Codex"
+    if len(sys.argv) > 1:
+        if len(sys.argv) == 3 and sys.argv[1] == "--source":
+            source = sys.argv[2]
+        else:
+            return 0
     try:
         event = json.load(sys.stdin)
     except (json.JSONDecodeError, OSError):
@@ -83,7 +101,7 @@ def main() -> int:
     if not isinstance(event, dict):
         return 0
 
-    title, message, tag = build_notification(event)
+    title, message, tag = build_notification(event, source)
     if not title:
         return 0
 
@@ -104,7 +122,7 @@ def main() -> int:
         data=message.encode("utf-8"),
         headers={
             "Content-Type": "text/plain; charset=utf-8",
-            "Title": title,
+            "Title": title.encode("latin-1", errors="replace").decode("latin-1"),
             "Priority": "high" if tag == "warning" else "default",
             "Tags": tag,
         },
